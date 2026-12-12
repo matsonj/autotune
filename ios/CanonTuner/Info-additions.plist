@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merge these keys into the app target's Info (Xcode: target > Info tab). Not tested on a device yet. -->
+<plist version="1.0">
+<dict>
+    <!-- iOS asks the user for local network access the first time we talk to the camera. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Connects to your Canon camera over Wi-Fi to read and change its settings.</string>
+    <!-- CCAPI is plain HTTP on the local network; this allows only local addresses, not the internet. -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+</dict>
+</plist>
