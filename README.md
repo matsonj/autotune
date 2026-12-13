@@ -88,5 +88,5 @@ python -m unittest discover -s tests -v                       # offline test sui
 ## Known limits
 
 - The mode dial is read-only over CCAPI. In A+ or scene modes most settings are locked, and the tool will say so.
-- In camera access point mode the phone or laptop has no internet over Wi-Fi, so the Claude call needs another route (cellular on iPhone). Home Wi-Fi mode avoids this.
+- In camera access point mode the phone or laptop has no internet over Wi-Fi. The planned field setup avoids this: the R50 joins the iPhone's Personal Hotspot, so the phone talks to the camera locally and to Claude over cellular (see `ios/README.md`). At home, both on the same Wi-Fi works too.
 - `colortemperature` only matters when `wb` is `colortemp`, so the tool applies `wb` first.

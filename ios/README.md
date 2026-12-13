@@ -26,6 +26,6 @@
 
 ## Things to verify on the device
 
-- **Camera access point mode:** while the phone is joined to the camera's Wi-Fi, iOS may have no internet on Wi-Fi. The Claude call then needs cellular data. If it fails, test on home Wi-Fi first (both camera and phone joined to the router).
+- **Field setup: iPhone Personal Hotspot (chosen).** Turn on Personal Hotspot ("Allow Others to Join"), then on the R50 add a CCAPI connection that joins the hotspot's network, IP auto. The camera gets an address like `172.20.10.x` (shown on its CCAPI screen); enter that in the app. The phone reaches the camera locally and Claude over cellular, so camera AP mode isn't needed. Keep the Personal Hotspot screen open while the camera joins: iOS hides the hotspot after a while with nobody connected.
 - The local network permission prompt appears on the first Connect.
 - An API key in an app is fine for personal use on your own phone; don't ship this to others without a small backend in front of the API.
