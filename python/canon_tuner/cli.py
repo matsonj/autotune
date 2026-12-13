@@ -1,4 +1,4 @@
-"""canon-tuner: pull the latest photo + settings from the camera, ask Claude, apply changes.
+"""canon-tuner: pull the latest photo + settings from the camera, ask an AI model, apply changes.
 
 Examples
     python -m canon_tuner 192.168.1.50 --dry-run          # look but don't touch the camera
@@ -79,9 +79,10 @@ def run_once(cam: Camera, args, out_dir: Path, last_path: str | None = None) -> 
     print(f"\nLatest photo: {photo.path} ({len(photo.jpeg)/1024:.0f} KB) saved to {img_file}")
 
     suggest = advisor.fake_suggest if args.fake_ai else advisor.suggest
-    print("Asking the AI ..." if not args.fake_ai else "Using fake AI (no API call) ...")
-    adv = suggest(settings, photo.jpeg, photo.info, goal=args.goal, model=args.model,
-                  effort=args.effort, fallback=not args.no_fallback)
+    print(f"Asking {args.model or config.MODELS[args.provider]} via {args.provider} ..."
+          if not args.fake_ai else "Using fake AI (no API call) ...")
+    adv = suggest(settings, photo.jpeg, photo.info, goal=args.goal, provider=args.provider,
+                  model=args.model, effort=args.effort, fallback=not args.no_fallback)
     show_advice(adv)
 
     applied = []
@@ -114,9 +115,11 @@ def main(argv=None) -> int:
     p.add_argument("--watch", action="store_true", help="keep running; re-tune whenever a new photo appears")
     p.add_argument("--interval", type=float, default=3.0, help="seconds between checks in --watch mode")
     p.add_argument("--fake-ai", action="store_true", help="skip Claude; make a dummy ISO change (offline testing)")
-    p.add_argument("--model", default=config.MODEL)
+    p.add_argument("--provider", default=config.PROVIDER, choices=["openrouter", "anthropic"],
+                   help=f"AI service (default {config.PROVIDER})")
+    p.add_argument("--model", help="override the provider's default model from config.py")
     p.add_argument("--effort", default=config.EFFORT, choices=["low", "medium", "high", "xhigh", "max"])
-    p.add_argument("--no-fallback", action="store_true", help="don't request server-side refusal fallback")
+    p.add_argument("--no-fallback", action="store_true", help="anthropic only: no server-side refusal fallback")
     p.add_argument("--out", default="runs", help="folder for downloaded photos and run logs")
     args = p.parse_args(argv)
 

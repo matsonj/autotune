@@ -27,7 +27,7 @@ actor CCAPIClient {
         baseURL = URL(string: "http://\(host):\(port)")!
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 15
-        // Camera AP mode has no internet; let iOS keep cellular for the Claude call.
+        // Camera AP mode has no internet; let iOS keep cellular for the AI call.
         cfg.waitsForConnectivity = false
         session = URLSession(configuration: cfg)
     }

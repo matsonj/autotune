@@ -64,7 +64,9 @@ struct ContentView: View {
             .toolbar {
                 Button { showSettings = true } label: { Image(systemName: "gear") }
             }
-            .sheet(isPresented: $showSettings) { SettingsView(apiKey: $vm.apiKey) }
+            .sheet(isPresented: $showSettings) {
+                SettingsView(provider: $vm.provider, openRouterKey: $vm.openRouterKey, anthropicKey: $vm.anthropicKey)
+            }
         }
     }
 }
@@ -74,7 +76,7 @@ struct SuggestionsSection: View {
     var onApply: () -> Void
 
     var body: some View {
-        Section("Claude suggests") {
+        Section("AI suggests (\(advice.model))") {
             Text(advice.assessment)
             if advice.suggestions.isEmpty {
                 Text("No changes needed.").foregroundStyle(.secondary)
@@ -100,26 +102,45 @@ struct SuggestionsSection: View {
 }
 
 struct SettingsView: View {
-    @Binding var apiKey: String
+    @Binding var provider: AIProvider
+    @Binding var openRouterKey: String
+    @Binding var anthropicKey: String
     @Environment(\.dismiss) private var dismiss
-    @State private var draft = ""
+    @State private var draftOpenRouter = ""
+    @State private var draftAnthropic = ""
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("AI service") {
+                    Picker("Provider", selection: $provider) {
+                        ForEach(AIProvider.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Text(provider == .openRouter ? TunerConfig.openRouterModel : TunerConfig.anthropicModel)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section {
-                    SecureField("Anthropic API key", text: $draft)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    SecureField("OpenRouter API key", text: $draftOpenRouter)
+                    SecureField("Anthropic API key (optional)", text: $draftAnthropic)
                 } footer: {
                     Text("Stored in the iOS Keychain on this phone only.")
                 }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
             }
             .navigationTitle("Settings")
             .toolbar {
-                Button("Save") { apiKey = draft; dismiss() }
+                Button("Save") {
+                    openRouterKey = draftOpenRouter
+                    anthropicKey = draftAnthropic
+                    dismiss()
+                }
             }
-            .onAppear { draft = apiKey }
+            .onAppear {
+                draftOpenRouter = openRouterKey
+                draftAnthropic = anthropicKey
+            }
         }
     }
 }

@@ -1,4 +1,6 @@
-"""Ask Claude for setting changes, constrained to values the camera will accept.
+"""Ask the AI model for setting changes, constrained to values the camera will accept.
+
+Providers: OpenRouter (default, GPT-6.3 Astra) or Anthropic (Claude direct); see config.py.
 
 The JSON schema is built per request from the camera's current 'ability' lists, so the
 model physically cannot return a value the camera would reject. We still re-validate
@@ -10,7 +12,11 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import config
 from .ccapi import allowed_values
@@ -153,46 +159,121 @@ def parse_advice(data: dict, settings: dict, options: dict[str, list], model: st
 
 
 def suggest(settings: dict, photo_jpeg: bytes, photo_info: dict | None = None, goal: str | None = None,
-            model: str = config.MODEL, effort: str = config.EFFORT, fallback: bool = True) -> Advice:
-    """Call Claude with the photo + settings and return validated suggestions."""
-    import anthropic  # imported here so --fake-ai works without the package
-
+            provider: str = config.PROVIDER, model: str | None = None, effort: str = config.EFFORT,
+            fallback: bool = True) -> Advice:
+    """Send photo + settings to the chosen provider and return validated suggestions."""
     options = tunable_options(settings)
     if not options:
         return Advice(assessment="", notes="No adjustable settings in the current mode. "
                       "Turn the mode dial to M (or Av/Tv/P) and try again.")
-
     image_b64 = base64.standard_b64encode(shrink_jpeg(photo_jpeg)).decode()
-    client = anthropic.Anthropic()  # ANTHROPIC_API_KEY or `ant auth login` profile
+    text = build_context(settings, options, photo_info, goal)
+    schema = build_schema(options)
+    model = model or config.MODELS[provider]
 
+    if provider == "openrouter":
+        data, served_by = _call_openrouter(model, effort, image_b64, text, schema)
+    elif provider == "anthropic":
+        data, served_by = _call_anthropic(model, effort, image_b64, text, schema, fallback)
+    else:
+        raise RuntimeError(f"Unknown provider {provider!r} (use openrouter or anthropic).")
+    return parse_advice(data, settings, options, model=served_by)
+
+
+def _call_openrouter(model: str, effort: str, image_b64: str, text: str, schema: dict) -> tuple[dict, str]:
+    """OpenAI-style chat completions on OpenRouter, with strict JSON-schema output."""
+    key = load_key("OPENROUTER_API_KEY")
+    if not key:
+        raise RuntimeError("Set OPENROUTER_API_KEY (environment variable or a .env file next to README.md).")
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+                {"type": "text", "text": text},
+            ]},
+        ],
+        "reasoning": {"effort": effort if effort in ("low", "medium", "high") else "high"},
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "camera_settings_advice", "strict": True, "schema": schema},
+        },
+        # Only route to endpoints that honour response_format, so the schema is enforced.
+        "provider": {"require_parameters": True},
+    }
+    req = urllib.request.Request(
+        config.OPENROUTER_URL, data=json.dumps(body).encode(), method="POST",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                 "X-Title": "Canon auto tuning"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            out = json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")
+        try:
+            detail = json.loads(detail)["error"]["message"]
+        except Exception:
+            pass
+        raise RuntimeError(f"OpenRouter error {e.code}: {detail}") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Can't reach OpenRouter: {e.reason}") from None
+
+    if "error" in out:
+        raise RuntimeError(f"OpenRouter error: {out['error'].get('message', out['error'])}")
+    choice = out["choices"][0]
+    if choice.get("finish_reason") == "length":
+        raise RuntimeError("The model's answer was cut off. Try a lower effort.")
+    content = choice["message"].get("content")
+    if not content:
+        refusal = choice["message"].get("refusal")
+        raise RuntimeError(f"The model returned no answer{': ' + refusal if refusal else ''}.")
+    return json.loads(content), out.get("model", model)
+
+
+def _call_anthropic(model: str, effort: str, image_b64: str, text: str, schema: dict,
+                    fallback: bool) -> tuple[dict, str]:
+    import anthropic  # only needed for this provider
+
+    client = anthropic.Anthropic()  # ANTHROPIC_API_KEY or `ant auth login` profile
     kwargs = dict(
         model=model,
         max_tokens=16000,
         system=SYSTEM_PROMPT,
-        output_config={
-            "effort": effort,
-            "format": {"type": "json_schema", "schema": build_schema(options)},
-        },
+        output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
         messages=[{
             "role": "user",
             "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image_b64}},
-                {"type": "text", "text": build_context(settings, options, photo_info, goal)},
+                {"type": "text", "text": text},
             ],
         }],
     )
     if fallback:
         # If a safety classifier wrongly declines, the API retries on a fallback model in the same call.
         kwargs.update(betas=["server-side-fallback-2026-07-01"], fallbacks="default")
-
     response = client.beta.messages.create(**kwargs)
-
     if response.stop_reason == "refusal":
         raise RuntimeError("Claude declined this request (stop_reason=refusal).")
     if response.stop_reason == "max_tokens":
         raise RuntimeError("Claude's answer was cut off (max_tokens). Try lower effort.")
-    text = next(b.text for b in response.content if b.type == "text")
-    return parse_advice(json.loads(text), settings, options, model=response.model)
+    text_out = next(b.text for b in response.content if b.type == "text")
+    return json.loads(text_out), response.model
+
+
+def load_key(name: str) -> str:
+    """Environment variable first, then a git-ignored .env in the repo root or python/ folder."""
+    if os.environ.get(name):
+        return os.environ[name].strip()
+    here = Path(__file__).resolve().parent
+    for env_file in (Path.cwd() / ".env", here.parent / ".env", here.parent.parent / ".env"):
+        if env_file.is_file():
+            for line in env_file.read_text().splitlines():
+                k, sep, v = line.partition("=")
+                if sep and k.strip() == name:
+                    return v.strip().strip('"').strip("'")
+    return ""
 
 
 def fake_suggest(settings: dict, *_args, **_kwargs) -> Advice:

@@ -4,9 +4,22 @@ Everything camera-specific that we have NOT verified on the R50 yet lives here, 
 adjusting to what the camera actually reports should mean editing this file only.
 """
 
-# Claude model and effort. Opus 5.5 defaults to "medium" effort; we set it explicitly.
-MODEL = "claude-opus-5-5"
-EFFORT = "medium"  # low | medium | high | xhigh | max
+# Which AI service to call: "openrouter" (default) or "anthropic" (Claude direct).
+PROVIDER = "openrouter"
+
+# OpenRouter: GPT-6.3 Astra, picked for vision quality (Dec 2026). The "~...-latest" alias
+# follows OpenAI's newest Astra; pin e.g. "openai/gpt-6-astra" style ids for repeatable evals.
+# Key: OPENROUTER_API_KEY env var or a git-ignored .env file.
+OPENROUTER_MODEL = "~openai/gpt-astra-latest"
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+
+# Anthropic (Claude direct). Key: ANTHROPIC_API_KEY or `ant auth login`.
+ANTHROPIC_MODEL = "claude-opus-5-5"
+
+# Reasoning effort sent to either provider. Price per photo is small, so favour quality.
+EFFORT = "high"  # low | medium | high (| xhigh | max on Claude)
+
+MODELS = {"openrouter": OPENROUTER_MODEL, "anthropic": ANTHROPIC_MODEL}
 
 # CCAPI defaults (confirmed in step 1 docs, not yet on the real camera).
 DEFAULT_PORT = 8080

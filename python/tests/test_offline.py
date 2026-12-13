@@ -9,6 +9,7 @@ import os
 import sys
 import threading
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -87,6 +88,72 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(Camera("127.0.0.1", self.port).get_setting("iso"), "800")
 
 
+def advice_answer(iso="1600"):
+    answer = {
+        "assessment": "Underexposed, slight blur.", "notes": "",
+        "settings": {k: {"change": False, "value": v["value"], "reason": ""}
+                     for k, v in mock_camera.SETTINGS.items() if k in ("tv", "av", "exposure", "wb", "colortemperature")},
+    }
+    answer["settings"]["iso"] = {"change": True, "value": iso, "reason": "Brighter without slowing the shutter."}
+    return answer
+
+
+def fake_api(captured, response_body):
+    class FakeAPI(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            captured["path"] = self.path
+            captured["headers"] = dict(self.headers)
+            captured["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            body = json.dumps(response_body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+    return FakeAPI
+
+
+class OpenRouterRequestTests(unittest.TestCase):
+    def test_request_shape_and_parse(self):
+        captured = {}
+        srv = serve(fake_api(captured, {
+            "id": "gen-test", "model": "openai/gpt-6.3-astra",
+            "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps(advice_answer())}}],
+        }))
+        old_url, old_key = advisor.config.OPENROUTER_URL, os.environ.get("OPENROUTER_API_KEY")
+        advisor.config.OPENROUTER_URL = f"http://127.0.0.1:{srv.server_address[1]}/api/v1/chat/completions"
+        os.environ["OPENROUTER_API_KEY"] = "test-key"
+        try:
+            adv = advisor.suggest(json.loads(json.dumps(mock_camera.SETTINGS)), mock_camera.TINY_JPEG, goal="test")
+        finally:
+            srv.shutdown()
+            advisor.config.OPENROUTER_URL = old_url
+            os.environ.pop("OPENROUTER_API_KEY") if old_key is None else os.environ.__setitem__("OPENROUTER_API_KEY", old_key)
+
+        body = captured["body"]
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer test-key")
+        self.assertEqual(body["model"], "~openai/gpt-astra-latest")
+        self.assertEqual(body["response_format"]["type"], "json_schema")
+        self.assertTrue(body["response_format"]["json_schema"]["strict"])
+        self.assertTrue(body["provider"]["require_parameters"])
+        self.assertTrue(body["messages"][1]["content"][0]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+        self.assertEqual(adv.model, "openai/gpt-6.3-astra")
+        self.assertEqual([(c.setting, c.value) for c in adv.changes], [("iso", "1600")])
+
+    def test_missing_key_is_clear(self):
+        old = os.environ.pop("OPENROUTER_API_KEY", None)
+        try:
+            with unittest.mock.patch.object(advisor, "load_key", return_value=""):
+                with self.assertRaisesRegex(RuntimeError, "OPENROUTER_API_KEY"):
+                    advisor.suggest(json.loads(json.dumps(mock_camera.SETTINGS)), mock_camera.TINY_JPEG)
+        finally:
+            if old is not None:
+                os.environ["OPENROUTER_API_KEY"] = old
+
+
 @unittest.skipUnless(importlib.util.find_spec("anthropic"), "anthropic not installed")
 class ClaudeRequestTests(unittest.TestCase):
     """Runs the real SDK against a local fake API to check the request we send."""
@@ -125,7 +192,8 @@ class ClaudeRequestTests(unittest.TestCase):
         os.environ["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{srv.server_address[1]}"
         os.environ["ANTHROPIC_API_KEY"] = "test-key"
         try:
-            adv = advisor.suggest(json.loads(json.dumps(mock_camera.SETTINGS)), mock_camera.TINY_JPEG, goal="test")
+            adv = advisor.suggest(json.loads(json.dumps(mock_camera.SETTINGS)), mock_camera.TINY_JPEG, goal="test",
+                                  provider="anthropic", effort="medium")
         finally:
             srv.shutdown()
             for k, v in old.items():

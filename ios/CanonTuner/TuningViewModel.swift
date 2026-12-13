@@ -11,8 +11,21 @@ final class TuningViewModel {
     }
     var port: Int = TunerConfig.defaultPort
     var goal: String = ""
-    var apiKey: String = KeychainStore.load() {
-        didSet { KeychainStore.save(apiKey) }
+    var provider: AIProvider = AIProvider(rawValue: UserDefaults.standard.string(forKey: "provider") ?? "") ?? TunerConfig.defaultProvider {
+        didSet { UserDefaults.standard.set(provider.rawValue, forKey: "provider") }
+    }
+    var openRouterKey: String = KeychainStore.load(KeychainStore.account(for: .openRouter)) {
+        didSet { KeychainStore.save(openRouterKey, account: KeychainStore.account(for: .openRouter)) }
+    }
+    var anthropicKey: String = KeychainStore.load(KeychainStore.account(for: .anthropic)) {
+        didSet { KeychainStore.save(anthropicKey, account: KeychainStore.account(for: .anthropic)) }
+    }
+
+    private var advisor: SettingsAdvisor {
+        switch provider {
+        case .openRouter: return OpenRouterClient(apiKey: openRouterKey)
+        case .anthropic: return ClaudeClient(apiKey: anthropicKey)
+        }
     }
 
     // State
@@ -41,16 +54,15 @@ final class TuningViewModel {
         }
     }
 
-    /// Pull latest photo + settings, ask Claude.
+    /// Pull latest photo + settings, ask the AI.
     func analyze() async {
         await run("Reading camera ...") {
             guard let cam = self.camera else { throw CCAPIError.unreachable("not connected") }
             self.settings = try await cam.settings()
             let shot = try await cam.latestPhoto()
             self.photo = UIImage(data: shot.jpeg)
-            self.status = "Asking Claude ..."
-            let client = ClaudeClient(apiKey: self.apiKey)
-            self.advice = try await client.suggest(settings: self.settings, photo: shot, goal: self.goal)
+            self.status = "Asking the AI (\(self.provider.rawValue)) ..."
+            self.advice = try await self.advisor.suggest(settings: self.settings, photo: shot, goal: self.goal)
         }
     }
 

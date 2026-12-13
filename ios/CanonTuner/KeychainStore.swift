@@ -1,12 +1,15 @@
 import Foundation
 import Security
 
-/// Stores the Anthropic API key in the iOS Keychain (never in the repo or UserDefaults).
+/// Stores API keys in the iOS Keychain (never in the repo or UserDefaults).
 enum KeychainStore {
     private static let service = "CanonTuner"
-    private static let account = "anthropic-api-key"
 
-    static func load() -> String {
+    static func account(for provider: AIProvider) -> String {
+        provider == .openRouter ? "openrouter-api-key" : "anthropic-api-key"
+    }
+
+    static func load(_ account: String) -> String {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account, kSecReturnData as String: true]
         var out: AnyObject?
@@ -14,7 +17,7 @@ enum KeychainStore {
         return String(decoding: d, as: UTF8.self)
     }
 
-    static func save(_ key: String) {
+    static func save(_ key: String, account: String) {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account]
         SecItemDelete(q as CFDictionary)
